@@ -6,6 +6,7 @@ import process from "node:process";
 import { isJobCancelMarked, readJobFile, resolveJobFile, resolveJobLogFile, upsertJob, writeJobFile } from "./state.mjs";
 
 export const SESSION_ID_ENV = "PI_COMPANION_SESSION_ID";
+const IS_POSIX = process.platform !== "win32";
 
 export function nowIso() {
   return new Date().toISOString();
@@ -42,19 +43,26 @@ export function appendLogLine(logFile, message) {
   if (!logFile || !normalized) {
     return;
   }
-  fs.appendFileSync(logFile, `[${nowIso()}] ${normalized}\n`, "utf8");
+  fs.appendFileSync(logFile, `[${nowIso()}] ${normalized}\n`, IS_POSIX ? { encoding: "utf8", mode: 0o600 } : "utf8");
 }
 
 export function appendLogBlock(logFile, title, body) {
   if (!logFile || !body) {
     return;
   }
-  fs.appendFileSync(logFile, `\n[${nowIso()}] ${title}\n${String(body).trimEnd()}\n`, "utf8");
+  fs.appendFileSync(
+    logFile,
+    `\n[${nowIso()}] ${title}\n${String(body).trimEnd()}\n`,
+    IS_POSIX ? { encoding: "utf8", mode: 0o600 } : "utf8"
+  );
 }
 
 export function createJobLogFile(workspaceRoot, jobId, title) {
   const logFile = resolveJobLogFile(workspaceRoot, jobId);
-  fs.writeFileSync(logFile, "", "utf8");
+  fs.writeFileSync(logFile, "", IS_POSIX ? { encoding: "utf8", mode: 0o600 } : "utf8");
+  if (IS_POSIX) {
+    fs.chmodSync(logFile, 0o600);
+  }
   if (title) {
     appendLogLine(logFile, `Starting ${title}.`);
   }

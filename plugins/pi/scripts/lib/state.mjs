@@ -10,16 +10,67 @@ import { resolveWorkspaceRoot } from "./workspace.mjs";
 const STATE_VERSION = 1;
 const PLUGIN_DATA_ENV = "CLAUDE_PLUGIN_DATA";
 export const COMPANION_DATA_ENV = "PI_COMPANION_DATA";
-const FALLBACK_STATE_ROOT_DIR = path.join(os.tmpdir(), "pi-companion");
+const FALLBACK_DIR_PREFIX = "pi-companion";
 const STATE_FILE_NAME = "state.json";
 const JOBS_DIR_NAME = "jobs";
 const MAX_JOBS = 50;
+const IS_POSIX = process.platform !== "win32";
+const VALID_JOB_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+function resolveFallbackStateRootDir() {
+  if (IS_POSIX && typeof process.getuid === "function") {
+    return path.join(os.tmpdir(), `${FALLBACK_DIR_PREFIX}-${process.getuid()}`);
+  }
+  return path.join(os.tmpdir(), FALLBACK_DIR_PREFIX);
+}
+
+function validateFallbackStateRoot(rootDir) {
+  if (!IS_POSIX || typeof process.getuid !== "function") {
+    return;
+  }
+  let stat;
+  try {
+    stat = fs.lstatSync(rootDir);
+  } catch (error) {
+    if (error && error.code === "ENOENT") {
+      return;
+    }
+    throw error;
+  }
+  const uid = process.getuid();
+  if (stat.isSymbolicLink() || !stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077) !== 0) {
+    throw new Error(
+      `Unsafe fallback state directory "${rootDir}". Set ${COMPANION_DATA_ENV} to a private directory or fix its ownership and permissions (mode 0700).`
+    );
+  }
+}
+
+function isValidJobId(jobId) {
+  return typeof jobId === "string" && VALID_JOB_ID_PATTERN.test(jobId);
+}
+
+function assertValidJobId(jobId) {
+  if (!isValidJobId(jobId)) {
+    throw new Error(`Invalid job id "${jobId}".`);
+  }
+  return jobId;
+}
+
+function isWithinJobsDir(cwd, filePath) {
+  if (typeof filePath !== "string" || !filePath) {
+    return false;
+  }
+  return path.dirname(path.resolve(filePath)) === path.resolve(resolveJobsDir(cwd));
+}
 
 // Workers, cancel, and hooks run as separate processes; write through a rename so a reader never
 // sees a half-written JSON file.
 function writeJsonAtomic(filePath, value) {
   const tempFile = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-  fs.writeFileSync(tempFile, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+  fs.writeFileSync(tempFile, `${JSON.stringify(value, null, 2)}\n`, IS_POSIX ? { encoding: "utf8", mode: 0o600 } : "utf8");
+  if (IS_POSIX) {
+    fs.chmodSync(tempFile, 0o600);
+  }
   fs.renameSync(tempFile, filePath);
 }
 
@@ -50,7 +101,13 @@ export function resolveStateDir(cwd) {
   const slug = slugSource.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "workspace";
   const hash = createHash("sha256").update(canonicalWorkspaceRoot).digest("hex").slice(0, 16);
   const pluginDataDir = resolvePluginDataDir(process.env);
-  const stateRoot = pluginDataDir ? path.join(pluginDataDir, "state") : FALLBACK_STATE_ROOT_DIR;
+  let stateRoot;
+  if (pluginDataDir) {
+    stateRoot = path.join(pluginDataDir, "state");
+  } else {
+    stateRoot = resolveFallbackStateRootDir();
+    validateFallbackStateRoot(stateRoot);
+  }
   return path.join(stateRoot, `${slug}-${hash}`);
 }
 
@@ -78,13 +135,27 @@ export function resolveJobsDir(cwd) {
 }
 
 export function ensureStateDir(cwd) {
-  fs.mkdirSync(resolveJobsDir(cwd), { recursive: true });
+  const pluginDataDir = resolvePluginDataDir(process.env);
+  const stateDir = resolveStateDir(cwd);
+  const jobsDir = path.join(stateDir, JOBS_DIR_NAME);
+  if (!pluginDataDir && IS_POSIX) {
+    const fallbackRoot = resolveFallbackStateRootDir();
+    fs.mkdirSync(fallbackRoot, { recursive: true, mode: 0o700 });
+    validateFallbackStateRoot(fallbackRoot);
+    fs.chmodSync(fallbackRoot, 0o700);
+    fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(stateDir, 0o700);
+    fs.mkdirSync(jobsDir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(jobsDir, 0o700);
+    return;
+  }
+  fs.mkdirSync(jobsDir, { recursive: true, mode: 0o700 });
 }
 
 // A cancel marker always wins over whatever status a job record carries, so readers never show a
 // cancelled job as queued or running even if a worker persisted an older copy after the cancel.
 function applyCancelMarker(cwd, job) {
-  if (!job?.id || job.status === "cancelled" || !fs.existsSync(path.join(resolveJobsDir(cwd), `${job.id}.cancelled`))) {
+  if (!isValidJobId(job?.id) || job.status === "cancelled" || !fs.existsSync(path.join(resolveJobsDir(cwd), `${job.id}.cancelled`))) {
     return job;
   }
   return markedCancelled(job);
@@ -162,20 +233,26 @@ export function loadState(cwd) {
 }
 
 function removeFileIfExists(filePath) {
-  if (filePath && fs.existsSync(filePath)) {
-    try {
-      fs.unlinkSync(filePath);
-    } catch {
-      // Already removed by another process.
-    }
+  if (!filePath) {
+    return;
+  }
+  try {
+    fs.unlinkSync(filePath);
+  } catch {
+    // Already removed by another process.
   }
 }
 
 // `keepCancelMarker` leaves the marker as a tombstone so a worker that is just starting cannot
 // recreate and run a job whose session already ended.
 export function removeJobArtifacts(cwd, job, options = {}) {
+  if (!isValidJobId(job?.id)) {
+    return;
+  }
   removeFileIfExists(resolveJobFile(cwd, job.id));
-  removeFileIfExists(job.logFile);
+  if (isWithinJobsDir(cwd, job.logFile)) {
+    removeFileIfExists(path.resolve(job.logFile));
+  }
   if (!options.keepCancelMarker) {
     removeFileIfExists(resolveCancelMarkerFile(cwd, job.id));
   }
@@ -290,6 +367,7 @@ export function readJobFile(jobFile) {
 }
 
 export function resolveJobLogFile(cwd, jobId) {
+  assertValidJobId(jobId);
   ensureStateDir(cwd);
   return path.join(resolveJobsDir(cwd), `${jobId}.log`);
 }
@@ -297,12 +375,17 @@ export function resolveJobLogFile(cwd, jobId) {
 // Cancellation is recorded in its own marker file because job JSON files are rewritten by the
 // worker; a marker can only be created, so a later status write can never erase a cancel.
 export function resolveCancelMarkerFile(cwd, jobId) {
+  assertValidJobId(jobId);
   ensureStateDir(cwd);
   return path.join(resolveJobsDir(cwd), `${jobId}.cancelled`);
 }
 
 export function markJobCancelled(cwd, jobId) {
-  fs.writeFileSync(resolveCancelMarkerFile(cwd, jobId), `${new Date().toISOString()}\n`, "utf8");
+  const markerFile = resolveCancelMarkerFile(cwd, jobId);
+  fs.writeFileSync(markerFile, `${new Date().toISOString()}\n`, IS_POSIX ? { encoding: "utf8", mode: 0o600 } : "utf8");
+  if (IS_POSIX) {
+    fs.chmodSync(markerFile, 0o600);
+  }
 }
 
 export function isJobCancelMarked(cwd, jobId) {
@@ -310,6 +393,7 @@ export function isJobCancelMarked(cwd, jobId) {
 }
 
 export function resolveJobFile(cwd, jobId) {
+  assertValidJobId(jobId);
   ensureStateDir(cwd);
   return path.join(resolveJobsDir(cwd), `${jobId}.json`);
 }

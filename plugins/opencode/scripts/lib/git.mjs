@@ -212,27 +212,79 @@ function formatSection(title, body) {
   return [`## ${title}`, "", body.trim() ? body.trim() : "(none)", ""].join("\n");
 }
 
-function formatUntrackedFile(cwd, relativePath) {
-  const absolutePath = path.join(cwd, relativePath);
-  let stat;
-  try {
-    stat = fs.statSync(absolutePath);
-  } catch {
-    return `### ${relativePath}\n(skipped: broken symlink or unreadable file)`;
+function isSensitiveEnvFile(relativePath) {
+  const name = path.basename(relativePath).toLowerCase();
+  if (name.endsWith(".env.example")) {
+    return false;
   }
-  if (stat.isDirectory()) {
+  return name.endsWith(".env") || name.includes(".env.");
+}
+
+function formatUntrackedFile(cwd, relativePath) {
+  if (isSensitiveEnvFile(relativePath)) {
+    return `### ${relativePath}\n(skipped: sensitive .env file)`;
+  }
+
+  const absolutePath = path.join(cwd, relativePath);
+  let lstat;
+  try {
+    lstat = fs.lstatSync(absolutePath);
+  } catch {
+    return `### ${relativePath}\n(skipped: unreadable file)`;
+  }
+  if (lstat.isSymbolicLink()) {
+    return `### ${relativePath}\n(skipped: symlink)`;
+  }
+  if (lstat.isDirectory()) {
     return `### ${relativePath}\n(skipped: directory)`;
   }
-  if (stat.size > MAX_UNTRACKED_BYTES) {
-    return `### ${relativePath}\n(skipped: ${stat.size} bytes exceeds ${MAX_UNTRACKED_BYTES} byte limit)`;
+  if (!lstat.isFile()) {
+    return `### ${relativePath}\n(skipped: non-regular file)`;
+  }
+  if (lstat.size > MAX_UNTRACKED_BYTES) {
+    return `### ${relativePath}\n(skipped: ${lstat.size} bytes exceeds ${MAX_UNTRACKED_BYTES} byte limit)`;
+  }
+
+  const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0);
+  let fd;
+  try {
+    fd = fs.openSync(absolutePath, openFlags);
+  } catch (error) {
+    if (error && error.code === "ELOOP") {
+      return `### ${relativePath}\n(skipped: symlink)`;
+    }
+    return `### ${relativePath}\n(skipped: unreadable file)`;
   }
 
   let buffer;
   try {
-    buffer = fs.readFileSync(absolutePath);
+    const fstat = fs.fstatSync(fd);
+    if (!fstat.isFile()) {
+      return `### ${relativePath}\n(skipped: non-regular file)`;
+    }
+    if (fstat.size > MAX_UNTRACKED_BYTES) {
+      return `### ${relativePath}\n(skipped: ${fstat.size} bytes exceeds ${MAX_UNTRACKED_BYTES} byte limit)`;
+    }
+    const maxRead = MAX_UNTRACKED_BYTES + 1;
+    const raw = Buffer.allocUnsafe(maxRead);
+    let totalRead = 0;
+    while (totalRead < maxRead) {
+      const bytesRead = fs.readSync(fd, raw, totalRead, maxRead - totalRead, null);
+      if (bytesRead === 0) {
+        break;
+      }
+      totalRead += bytesRead;
+    }
+    if (totalRead > MAX_UNTRACKED_BYTES) {
+      return `### ${relativePath}\n(skipped: exceeds ${MAX_UNTRACKED_BYTES} byte limit)`;
+    }
+    buffer = raw.subarray(0, totalRead);
   } catch {
-    return `### ${relativePath}\n(skipped: broken symlink or unreadable file)`;
+    return `### ${relativePath}\n(skipped: unreadable file)`;
+  } finally {
+    fs.closeSync(fd);
   }
+
   if (!isProbablyText(buffer)) {
     return `### ${relativePath}\n(skipped: binary file)`;
   }

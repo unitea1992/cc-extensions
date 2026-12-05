@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { buildEnv, FAKE_MODELS, installFakeOpencode, readFakeState } from "./fake-opencode-fixture.mjs";
 import { initGitRepo, makeTempDir, run } from "./helpers.mjs";
-import { loadState, readJobFile, resolveStateDir } from "../plugins/opencode/scripts/lib/state.mjs";
+import { ensureStateDir, loadState, readJobFile, resolveStateDir } from "../plugins/opencode/scripts/lib/state.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN_ROOT = path.join(ROOT, "plugins", "opencode");
@@ -289,9 +289,9 @@ test("task --resume-last resumes the latest persisted task thread", () => {
 
 test("task-resume-candidate returns the latest rescue thread from the current session", () => {
   const workspace = makeTempDir();
+  ensureStateDir(workspace);
   const stateDir = resolveStateDir(workspace);
   const jobsDir = path.join(stateDir, "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
 
   fs.writeFileSync(
     path.join(stateDir, "state.json"),
@@ -408,8 +408,8 @@ test("task --resume-last ignores running tasks from other Claude sessions", () =
   run("git", ["add", "README.md"], { cwd: repo });
   run("git", ["commit", "-m", "init"], { cwd: repo });
 
+  ensureStateDir(repo);
   const stateDir = resolveStateDir(repo);
-  fs.mkdirSync(path.join(stateDir, "jobs"), { recursive: true });
   fs.writeFileSync(
     path.join(stateDir, "state.json"),
     `${JSON.stringify(
@@ -853,9 +853,9 @@ test("review accepts --background while still running as a tracked review job", 
 
 test("status shows phases, hints, and the latest finished job", () => {
   const workspace = makeTempDir();
+  ensureStateDir(workspace);
   const stateDir = resolveStateDir(workspace);
   const jobsDir = path.join(stateDir, "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
 
   const logFile = path.join(jobsDir, "review-live.log");
   fs.writeFileSync(
@@ -950,9 +950,9 @@ test("status shows phases, hints, and the latest finished job", () => {
 
 test("status without a job id only shows jobs from the current Claude session", () => {
   const workspace = makeTempDir();
+  ensureStateDir(workspace);
   const stateDir = resolveStateDir(workspace);
   const jobsDir = path.join(stateDir, "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
 
   const currentLog = path.join(jobsDir, "review-current.log");
   const otherLog = path.join(jobsDir, "review-other.log");
@@ -1021,9 +1021,9 @@ test("status without a job id only shows jobs from the current Claude session", 
 
 test("status preserves adversarial review kind labels", () => {
   const workspace = makeTempDir();
+  ensureStateDir(workspace);
   const stateDir = resolveStateDir(workspace);
   const jobsDir = path.join(stateDir, "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
 
   const logFile = path.join(jobsDir, "review-adv.log");
   fs.writeFileSync(logFile, "[2026-03-18T15:30:00.000Z] Reviewer started: adversarial review\n", "utf8");
@@ -1082,9 +1082,9 @@ test("status preserves adversarial review kind labels", () => {
 
 test("status --wait times out cleanly when a job is still active", () => {
   const workspace = makeTempDir();
+  ensureStateDir(workspace);
   const stateDir = resolveStateDir(workspace);
   const jobsDir = path.join(stateDir, "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
 
   const logFile = path.join(jobsDir, "task-live.log");
   fs.writeFileSync(logFile, "[2026-03-18T15:30:00.000Z] Starting OpenCode Task.\n", "utf8");
@@ -1142,9 +1142,9 @@ test("status --wait times out cleanly when a job is still active", () => {
 
 test("result returns the stored output for the latest finished job by default", () => {
   const workspace = makeTempDir();
+  ensureStateDir(workspace);
   const stateDir = resolveStateDir(workspace);
   const jobsDir = path.join(stateDir, "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
 
   fs.writeFileSync(
     path.join(jobsDir, "review-finished.json"),
@@ -1205,9 +1205,9 @@ test("result returns the stored output for the latest finished job by default", 
 
 test("result without a job id prefers the latest finished job from the current Claude session", () => {
   const workspace = makeTempDir();
+  ensureStateDir(workspace);
   const stateDir = resolveStateDir(workspace);
   const jobsDir = path.join(stateDir, "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
 
   fs.writeFileSync(
     path.join(jobsDir, "review-current.json"),
@@ -1329,9 +1329,9 @@ test("result for a finished write-capable task returns the raw OpenCode final re
 
 test("cancel stops an active background job and marks it cancelled", async (t) => {
   const workspace = makeTempDir();
+  ensureStateDir(workspace);
   const stateDir = resolveStateDir(workspace);
   const jobsDir = path.join(stateDir, "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
 
   // The trailing argument stands in for the companion or OpenCode command line that cancel verifies.
   const sleeper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "opencode-test-worker"], {
@@ -1425,9 +1425,9 @@ test("cancel stops an active background job and marks it cancelled", async (t) =
 
 test("cancel without a job id ignores active jobs from other Claude sessions", () => {
   const workspace = makeTempDir();
+  ensureStateDir(workspace);
   const stateDir = resolveStateDir(workspace);
   const jobsDir = path.join(stateDir, "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
 
   const logFile = path.join(jobsDir, "task-other.log");
   fs.writeFileSync(logFile, "", "utf8");
@@ -1480,9 +1480,9 @@ test("cancel without a job id ignores active jobs from other Claude sessions", (
 
 test("cancel with a job id can still target an active job from another Claude session", () => {
   const workspace = makeTempDir();
+  ensureStateDir(workspace);
   const stateDir = resolveStateDir(workspace);
   const jobsDir = path.join(stateDir, "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
 
   const logFile = path.join(jobsDir, "task-other.log");
   fs.writeFileSync(logFile, "", "utf8");
@@ -1533,9 +1533,9 @@ test("session end fully cleans up jobs for the ending session", async (t) => {
   run("git", ["add", "README.md"], { cwd: repo });
   run("git", ["commit", "-m", "init"], { cwd: repo });
 
+  ensureStateDir(repo);
   const stateDir = resolveStateDir(repo);
   const jobsDir = path.join(stateDir, "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
 
   const completedLog = path.join(jobsDir, "completed.log");
   const runningLog = path.join(jobsDir, "running.log");
@@ -1713,9 +1713,9 @@ test("stop hook logs running tasks to stderr without blocking when the review ga
   run("git", ["add", "README.md"], { cwd: repo });
   run("git", ["commit", "-m", "init"], { cwd: repo });
 
+  ensureStateDir(repo);
   const stateDir = resolveStateDir(repo);
   const jobsDir = path.join(stateDir, "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
 
   const runningLog = path.join(jobsDir, "task-running.log");
   fs.writeFileSync(runningLog, "running\n", "utf8");
@@ -2142,9 +2142,9 @@ test("stop hook accepts a Markdown-decorated ALLOW verdict", () => {
 
 test("result with the id of a running job says it is still running", () => {
   const workspace = makeTempDir();
+  ensureStateDir(workspace);
   const stateDir = resolveStateDir(workspace);
   const jobsDir = path.join(stateDir, "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
   const job = { id: "task-live", status: "running", title: "OpenCode Task", jobClass: "task", updatedAt: "2026-03-18T15:30:02.000Z" };
   fs.writeFileSync(path.join(jobsDir, "task-live.json"), JSON.stringify(job), "utf8");
   fs.writeFileSync(
@@ -2192,9 +2192,9 @@ test("a background job cancelled before its worker starts never runs", () => {
   const binDir = makeTempDir();
   installFakeOpencode(binDir);
   initGitRepo(repo);
+  ensureStateDir(repo);
   const stateDir = resolveStateDir(repo);
   const jobsDir = path.join(stateDir, "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
   const job = {
     id: "task-early",
     status: "cancelled",
@@ -2219,9 +2219,9 @@ test("a worker racing a cancel stops when the cancel marker exists even though t
   const binDir = makeTempDir();
   installFakeOpencode(binDir);
   initGitRepo(repo);
+  ensureStateDir(repo);
   const stateDir = resolveStateDir(repo);
   const jobsDir = path.join(stateDir, "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
   const job = {
     id: "task-race",
     status: "queued",
@@ -2250,9 +2250,9 @@ test("a queued worker whose session already ended never runs", () => {
   const binDir = makeTempDir();
   installFakeOpencode(binDir);
   initGitRepo(repo);
+  ensureStateDir(repo);
   const stateDir = resolveStateDir(repo);
   const jobsDir = path.join(stateDir, "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
   const job = {
     id: "task-ended",
     status: "queued",
@@ -2283,9 +2283,9 @@ test("a queued worker whose session already ended never runs", () => {
 
 test("cancel keeps a result the worker saved after cancel read the job", () => {
   const workspace = makeTempDir();
+  ensureStateDir(workspace);
   const stateDir = resolveStateDir(workspace);
   const jobsDir = path.join(stateDir, "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
   // The job completed and saved its result; cancel arrives with a stale view of it.
   fs.writeFileSync(
     path.join(jobsDir, "task-done.json"),
@@ -2303,8 +2303,8 @@ test("cancel keeps a result the worker saved after cancel read the job", () => {
 test("session end also stops a process that survived an earlier cancel", { skip: process.platform === "win32" }, async () => {
   const repo = makeTempDir();
   initGitRepo(repo);
+  ensureStateDir(repo);
   const jobsDir = path.join(resolveStateDir(repo), "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
   const survivor = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "opencode-test-runner"], { detached: true, stdio: "ignore" });
   survivor.unref();
   fs.writeFileSync(

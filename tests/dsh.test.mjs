@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { buildDstEnv, FAKE_DST_MODELS, installFakeDst, readFakeDstState } from "./fake-dst-fixture.mjs";
 import { initGitRepo, makeTempDir, run } from "./helpers.mjs";
-import { resolveCancelMarkerFile, resolveStateDir } from "../plugins/dsh/scripts/lib/state.mjs";
+import { ensureStateDir, resolveCancelMarkerFile, resolveStateDir } from "../plugins/dsh/scripts/lib/state.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN_ROOT = path.join(ROOT, "plugins", "dsh");
@@ -298,8 +298,8 @@ test("a task fails with a visible error when dst is missing", () => {
 
 test("creating the 51st job prunes the oldest finished job records", () => {
   const { repo, env } = setup();
+  ensureStateDir(repo);
   const jobsDir = path.join(resolveStateDir(repo), "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
   const base = Date.UTC(2026, 0, 1);
   for (let index = 0; index < 50; index += 1) {
     const at = new Date(base + index * 1000).toISOString();
@@ -457,8 +457,8 @@ test("session end stops this session's jobs, leaves a tombstone, and keeps other
 
 test("a worker whose record was removed after a cancel marker still stops itself", async () => {
   const { repo } = setup();
+  ensureStateDir(repo);
   const jobsDir = path.join(resolveStateDir(repo), "jobs");
-  fs.mkdirSync(jobsDir, { recursive: true });
   const jobId = "task-raced";
   // SessionEnd's order is: mark first, then remove the record. A worker that only enforced the
   // marker after finding the file (or that resurrected the record) would run past the cancel.
