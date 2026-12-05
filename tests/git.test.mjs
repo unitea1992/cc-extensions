@@ -145,7 +145,50 @@ test("collectReviewContext skips broken untracked symlinks instead of crashing",
 
   assert.equal(target.mode, "working-tree");
   assert.match(context.content, /### broken-link/);
-  assert.match(context.content, /skipped: broken symlink or unreadable file/i);
+  assert.match(context.content, /skipped: symlink/i);
+});
+
+test("collectReviewContext skips live untracked symlinks pointing outside the repository", () => {
+  const cwd = makeTempDir();
+  const outsideDir = makeTempDir();
+  const outsideFile = path.join(outsideDir, "secret.txt");
+  fs.writeFileSync(outsideFile, "OUTSIDE_SYMLINK_SECRET_DATA\n");
+
+  initGitRepo(cwd);
+  fs.writeFileSync(path.join(cwd, "app.js"), "console.log('v1');\n");
+  run("git", ["add", "app.js"], { cwd });
+  run("git", ["commit", "-m", "init"], { cwd });
+  fs.symlinkSync(outsideFile, path.join(cwd, "linked-secret.txt"));
+
+  const target = resolveReviewTarget(cwd, {});
+  const context = collectReviewContext(cwd, target);
+
+  assert.equal(target.mode, "working-tree");
+  assert.match(context.content, /### linked-secret\.txt\n\(skipped: symlink\)/);
+  assert.doesNotMatch(context.content, /OUTSIDE_SYMLINK_SECRET_DATA/);
+});
+
+test("collectReviewContext skips sensitive untracked .env files while allowing .env.example", () => {
+  const cwd = makeTempDir();
+  initGitRepo(cwd);
+  fs.writeFileSync(path.join(cwd, "app.js"), "console.log('v1');\n");
+  run("git", ["add", "app.js"], { cwd });
+  run("git", ["commit", "-m", "init"], { cwd });
+
+  fs.writeFileSync(path.join(cwd, ".env"), "API_KEY=TOP_SECRET_ENV_VALUE\n");
+  fs.writeFileSync(path.join(cwd, ".env.local"), "LOCAL_KEY=TOP_SECRET_LOCAL_VALUE\n");
+  fs.writeFileSync(path.join(cwd, ".env.example"), "API_KEY=EXAMPLE_PLACEHOLDER_VALUE\n");
+
+  const target = resolveReviewTarget(cwd, {});
+  const context = collectReviewContext(cwd, target);
+
+  assert.equal(target.mode, "working-tree");
+  assert.match(context.content, /### \.env\n\(skipped: sensitive \.env file\)/);
+  assert.match(context.content, /### \.env\.local\n\(skipped: sensitive \.env file\)/);
+  assert.doesNotMatch(context.content, /TOP_SECRET_ENV_VALUE/);
+  assert.doesNotMatch(context.content, /TOP_SECRET_LOCAL_VALUE/);
+  assert.match(context.content, /### \.env\.example/);
+  assert.match(context.content, /EXAMPLE_PLACEHOLDER_VALUE/);
 });
 
 test("collectReviewContext falls back to lightweight context for larger adversarial reviews", () => {

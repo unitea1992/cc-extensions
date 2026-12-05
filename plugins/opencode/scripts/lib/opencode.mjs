@@ -50,7 +50,7 @@ const READ_ONLY_SHELL_COMMANDS = [
 
 // Rules are evaluated last-match-wins, so denials that must override the allow-list come last.
 // Shell resources include redirections (`git diff > out`), so any redirect is denied outright.
-const READ_ONLY_SHELL_DENIALS = ["*>*", "*--output*", "*--ext-diff*", "*$(*", "*`*"];
+const READ_ONLY_SHELL_DENIALS = ["*>*", "*--output*", "*--ext-diff*", "*$(*", "*`*", "*;*", "*&*", "*|*", "*\n*", "*<(*"];
 
 export function getSessionRuntimeStatus() {
   return {
